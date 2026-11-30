@@ -1,5 +1,7 @@
 import { NavigatorScreenParams } from '@react-navigation/native';
 
+import { AppLanguage } from '../types/database';
+
 export type AdminTabParamList = {
   Today: undefined;
   Medicines: undefined;
@@ -10,6 +12,7 @@ export type AdminTabParamList = {
 
 export type MemberTabParamList = {
   Today: undefined;
+  Medicines: undefined;
   History: undefined;
   Settings: undefined;
 };
@@ -34,6 +37,6 @@ export type RootStackParamList = {
     careProfileColor: string;
     timeLocal: string;
     scheduleId: string;
-    language: 'fr' | 'ar';
+    language: AppLanguage;
   };
 };

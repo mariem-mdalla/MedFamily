@@ -19,6 +19,7 @@ export default function EditMedicineScreen({ navigation, route }: EditMedicineSc
   const { medicationId } = route.params;
 
   const [careProfiles, setCareProfiles] = useState<CareProfile[]>([]);
+  const [memberCareProfileId, setMemberCareProfileId] = useState<string | null>(null);
   const [initialValues, setInitialValues] = useState<MedicineFormValues | null>(null);
   const [scheduleId, setScheduleId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -56,11 +57,22 @@ export default function EditMedicineScreen({ navigation, route }: EditMedicineSc
         return;
       }
 
-      if (cpResult.data) {
-        setCareProfiles((cpResult.data as CareProfile[]) ?? []);
-      }
+      const fetchedProfiles = (cpResult.data as CareProfile[]) ?? [];
+      const linkedCp = fetchedProfiles.find((cp) => cp.linked_user_id === profile.id);
+      setMemberCareProfileId(linkedCp?.id ?? null);
 
       const med = medResult.data as unknown as MedicationWithSchedules;
+
+      if (profile.role === 'member') {
+        if (!linkedCp || med.care_profile_id !== linkedCp.id) {
+          setLoadError(t.onlyOwnProfileError);
+          return;
+        }
+        setCareProfiles([linkedCp]);
+      } else {
+        setCareProfiles(fetchedProfiles);
+      }
+
       const firstSchedule = med.schedules?.[0];
 
       if (firstSchedule) {
@@ -92,11 +104,13 @@ export default function EditMedicineScreen({ navigation, route }: EditMedicineSc
 
   async function handleSave(values: MedicineFormValues): Promise<string | null> {
     if (!profile) {
-      return 'Profile not ready.';
+      return t.profileNotReady;
     }
 
-    if (profile.role !== 'admin') {
-      return 'Only an admin can edit medicines.';
+    if (profile.role === 'member') {
+      if (!memberCareProfileId || values.careProfileId !== memberCareProfileId) {
+        return t.onlyOwnProfileError;
+      }
     }
 
     const monthlyDay = values.dayOfMonth.trim() ? Number(values.dayOfMonth) : null;
@@ -145,6 +159,8 @@ export default function EditMedicineScreen({ navigation, route }: EditMedicineSc
       } catch {
       }
 
+      const targetCp = careProfiles.find((cp) => cp.id === values.careProfileId);
+
       try {
         await scheduleMedicationReminder({
           medicationName: values.name,
@@ -156,7 +172,10 @@ export default function EditMedicineScreen({ navigation, route }: EditMedicineSc
           dayOfMonth: values.recurrence === 'monthly' ? monthlyDay : null,
           language: profile.language,
           scheduleId: scheduleId,
+          minutesBefore: profile.reminder_minutes_before ?? 15,
           careProfileId: values.careProfileId,
+          careProfileName: targetCp?.display_name ?? '',
+          careProfileColor: targetCp?.color ?? '',
         });
       } catch {
       }

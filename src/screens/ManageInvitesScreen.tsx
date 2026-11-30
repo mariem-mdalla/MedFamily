@@ -1,6 +1,8 @@
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useRef, useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,6 +19,7 @@ import { useAppTheme } from '../hooks/useAppTheme';
 import { useTranslation } from '../i18n';
 import { formatDateDDMMYYYY } from '../lib/dateUtils';
 import { supabase } from '../lib/supabase';
+import { RootStackParamList } from '../navigation/types';
 import { CareProfile, Invite } from '../types/database';
 
 type InviteWithProfile = Invite & { care_profile_display_name?: string };
@@ -31,6 +34,7 @@ function generateCode(): string {
 }
 
 export default function ManageInvitesScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { profile, session } = useAuth();
   const { fontSizes, colors, cardStyle, buttonStyle, isHighContrast } = useAppTheme();
   const { t, isRTL } = useTranslation();
@@ -47,6 +51,27 @@ export default function ManageInvitesScreen() {
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const [createdCode, setCreatedCode] = useState('');
+  const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyCode(code: string, targetKey: string) {
+    await Clipboard.setStringAsync(code);
+    setCopiedTarget(targetKey);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedTarget(null);
+    }, 2000);
+  }
 
   const expiryOptions = [
     { label: t.hours24, hours: 24 },
@@ -92,8 +117,9 @@ export default function ManageInvitesScreen() {
       profilesMap.set(cp.id, cp.display_name);
     }
 
-    if (!selectedCareProfileId && profiles.length > 0) {
-      setSelectedCareProfileId(profiles[0].id);
+    const unlinked = profiles.filter((cp) => !cp.linked_user_id);
+    if (!unlinked.some((cp) => cp.id === selectedCareProfileId)) {
+      setSelectedCareProfileId(unlinked[0]?.id ?? '');
     }
 
     const enriched: InviteWithProfile[] = ((invitesResult.data as Invite[]) ?? []).map((inv) => ({
@@ -181,6 +207,9 @@ export default function ManageInvitesScreen() {
     return invite.used_at !== null;
   }
 
+  const unlinkedProfiles = careProfiles.filter((cp) => !cp.linked_user_id);
+  const canCreate = !isCreating && (role !== 'member' || Boolean(selectedCareProfileId));
+
   return (
     <ScrollView contentContainerStyle={[styles.container, { backgroundColor: colors.background }]} keyboardShouldPersistTaps="handled">
       <View style={styles.section}>
@@ -251,31 +280,46 @@ export default function ManageInvitesScreen() {
         {role === 'member' ? (
           <>
             <Text style={[styles.fieldLabel, { fontSize: fontSizes.label, color: colors.text }, isRTL && styles.textRTL]}>{t.linkToCareProfile}</Text>
-            <View style={[styles.chipRow, isRTL && styles.rowRTL]}>
-              {careProfiles.map((cp) => {
-                const isSelected = selectedCareProfileId === cp.id;
-                const initial = cp.display_name.charAt(0).toUpperCase();
-                return (
-                  <Pressable
-                    key={cp.id}
-                    style={[
-                      styles.personChip,
-                      isSelected ? styles.personChipSelected : null,
-                      isHighContrast && !isSelected ? { borderColor: '#111827', borderWidth: 1.5 } : null,
-                      isRTL && styles.rowRTL,
-                    ]}
-                    onPress={() => setSelectedCareProfileId(cp.id)}
-                  >
-                    <View style={[styles.chipAvatar, { backgroundColor: cp.color }]}>
-                      <Text style={[styles.chipAvatarText, { fontSize: fontSizes.small }]}>{initial}</Text>
-                    </View>
-                    <Text style={[styles.chipName, { fontSize: fontSizes.label }, isSelected ? styles.chipNameSelected : null]}>
-                      {cp.display_name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            {unlinkedProfiles.length === 0 ? (
+              <View style={[styles.emptyUnlinkedBox, cardStyle]}>
+                <Text style={[styles.emptyUnlinkedText, { fontSize: fontSizes.label, color: colors.textMuted }, isRTL && styles.textRTL]}>
+                  {t.noUnlinkedPeople}
+                </Text>
+                <Pressable
+                  style={[styles.addPersonInlineBtn, isRTL && styles.rowRTL]}
+                  onPress={() => navigation.navigate('AddPerson')}
+                >
+                  <Ionicons name="person-add-outline" size={16} color={theme.colors.primary} />
+                  <Text style={[styles.addPersonInlineText, { fontSize: fontSizes.label }]}>{t.addPerson}</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={[styles.chipRow, isRTL && styles.rowRTL]}>
+                {unlinkedProfiles.map((cp) => {
+                  const isSelected = selectedCareProfileId === cp.id;
+                  const initial = cp.display_name.charAt(0).toUpperCase();
+                  return (
+                    <Pressable
+                      key={cp.id}
+                      style={[
+                        styles.personChip,
+                        isSelected ? styles.personChipSelected : null,
+                        isHighContrast && !isSelected ? { borderColor: '#111827', borderWidth: 1.5 } : null,
+                        isRTL && styles.rowRTL,
+                      ]}
+                      onPress={() => setSelectedCareProfileId(cp.id)}
+                    >
+                      <View style={[styles.chipAvatar, { backgroundColor: cp.color }]}>
+                        <Text style={[styles.chipAvatarText, { fontSize: fontSizes.small }]}>{initial}</Text>
+                      </View>
+                      <Text style={[styles.chipName, { fontSize: fontSizes.label }, isSelected ? styles.chipNameSelected : null]}>
+                        {cp.display_name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
           </>
         ) : null}
 
@@ -325,13 +369,32 @@ export default function ManageInvitesScreen() {
               <Text style={[styles.successLabel, { fontSize: fontSizes.label }, isRTL && styles.textRTL]}>{t.codeCreated}</Text>
               <Text style={[styles.codeText, { fontSize: fontSizes.title }]}>{createdCode}</Text>
             </View>
+            <Pressable
+              style={[styles.copyBtn, isRTL && styles.rowRTL]}
+              onPress={() => handleCopyCode(createdCode, 'created')}
+            >
+              <Ionicons
+                name={copiedTarget === 'created' ? 'checkmark-outline' : 'copy-outline'}
+                size={16}
+                color={theme.colors.primary}
+              />
+              <Text style={[styles.copyBtnText, { fontSize: fontSizes.small }]}>
+                {copiedTarget === 'created' ? t.copied : t.copyCode}
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
         <Pressable
-          style={({ pressed }) => [styles.button, buttonStyle, pressed ? styles.buttonPressed : null, isRTL && styles.rowRTL]}
+          style={({ pressed }) => [
+            styles.button,
+            buttonStyle,
+            !canCreate ? styles.buttonDisabled : null,
+            pressed && canCreate ? styles.buttonPressed : null,
+            isRTL && styles.rowRTL,
+          ]}
           onPress={handleCreate}
-          disabled={isCreating}
+          disabled={!canCreate}
         >
           <Ionicons name="add-circle-outline" size={fontSizes.section} color={theme.colors.surface} />
           <Text style={[styles.buttonText, { fontSize: fontSizes.body }]}>{isCreating ? t.saving : t.createCode}</Text>
@@ -360,9 +423,25 @@ export default function ManageInvitesScreen() {
             <View key={invite.id} style={[styles.inviteCard, cardStyle, (used || expired) ? styles.inviteCardDim : null]}>
               <View style={[styles.inviteTop, isRTL && styles.rowRTL]}>
                 <Text style={[styles.inviteCode, { fontSize: fontSizes.title, color: colors.text }]}>{invite.code}</Text>
-                <Pressable style={styles.deleteBtn} onPress={() => handleDelete(invite)} hitSlop={8}>
-                  <Ionicons name="trash-outline" size={18} color={theme.colors.error} />
-                </Pressable>
+                <View style={[styles.inviteActions, isRTL && styles.rowRTL]}>
+                  <Pressable
+                    style={[styles.copyBtn, isRTL && styles.rowRTL]}
+                    onPress={() => handleCopyCode(invite.code, invite.id)}
+                    hitSlop={8}
+                  >
+                    <Ionicons
+                      name={copiedTarget === invite.id ? 'checkmark-outline' : 'copy-outline'}
+                      size={15}
+                      color={theme.colors.primary}
+                    />
+                    <Text style={[styles.copyBtnText, { fontSize: fontSizes.small }]}>
+                      {copiedTarget === invite.id ? t.copied : t.copyCode}
+                    </Text>
+                  </Pressable>
+                  <Pressable style={styles.deleteBtn} onPress={() => handleDelete(invite)} hitSlop={8}>
+                    <Ionicons name="trash-outline" size={18} color={theme.colors.error} />
+                  </Pressable>
+                </View>
               </View>
               <View style={[styles.inviteMeta, isRTL && styles.rowRTL]}>
                 <View style={[styles.metaItem, isRTL && styles.rowRTL]}>
@@ -596,6 +675,57 @@ const styles = StyleSheet.create({
   },
   buttonPressed: {
     opacity: 0.85,
+  },
+  buttonDisabled: {
+    opacity: 0.5,
+  },
+  emptyUnlinkedBox: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    padding: theme.spacing.md,
+    marginBottom: theme.spacing.sm,
+    gap: theme.spacing.sm,
+  },
+  emptyUnlinkedText: {
+    lineHeight: 20,
+  },
+  addPersonInlineBtn: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: theme.radius.md,
+    backgroundColor: '#EDF5F2',
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
+  },
+  addPersonInlineText: {
+    color: theme.colors.primary,
+    fontWeight: '700',
+  },
+  inviteActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  copyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: theme.radius.sm,
+    backgroundColor: '#EDF5F2',
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
+  },
+  copyBtnText: {
+    color: theme.colors.primary,
+    fontWeight: '700',
   },
   buttonText: {
     color: theme.colors.surface,

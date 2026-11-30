@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
+import { cancelFollowUpRemindersForSchedule } from '../lib/medicationReminders';
 import { playReminderSound, stopReminderSound } from '../lib/soundPlayer';
 import { speakMedicineReminder } from '../lib/speechReminder';
 import { theme } from '../constants/theme';
@@ -67,6 +68,7 @@ export default function ReminderScreen({ route, navigation }: Props) {
         instructions: '',
         recorded_at: new Date().toISOString(),
       });
+      await cancelFollowUpRemindersForSchedule(scheduleId, today);
     }
 
     navigation.goBack();

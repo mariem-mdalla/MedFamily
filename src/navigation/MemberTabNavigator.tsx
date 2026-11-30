@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../constants/theme';
 import { useTranslation } from '../i18n';
 import TodayScreen from '../screens/TodayScreen';
+import MedicinesScreen from '../screens/MedicinesScreen';
 import HistoryScreen from '../screens/HistoryScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import { MemberTabParamList } from './types';
@@ -38,7 +39,7 @@ export default function MemberTabNavigator() {
           paddingTop: 8,
         },
         tabBarLabelStyle: {
-          fontSize: 13,
+          fontSize: 12,
           fontWeight: '600',
         },
       }}
@@ -49,6 +50,14 @@ export default function MemberTabNavigator() {
         options={{
           title: t.tabToday,
           tabBarIcon: ({ color, size }) => <Ionicons name="calendar-outline" size={size} color={color} />,
+        }}
+      />
+      <Tab.Screen
+        name="Medicines"
+        component={MedicinesScreen}
+        options={{
+          title: t.tabMedicines,
+          tabBarIcon: ({ color, size }) => <Ionicons name="medkit-outline" size={size} color={color} />,
         }}
       />
       <Tab.Screen

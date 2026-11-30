@@ -82,6 +82,11 @@
   - Automatic reminder rebuild engine (`rebuildAllReminders`) triggered on app launch/authentication and whenever schedules are created (`AddMedicineScreen`), edited (`EditMedicineScreen`), or deleted (`MedicinesScreen`).
   - Dedicated `ReminderScreen` (`src/screens/ReminderScreen.tsx`): Opens automatically when a reminder arrives in foreground or when tapped from notification tray/lock screen. Displays medicine name, person avatar badge, scheduled time, with "Taken", "Skip", and "Hear this" action buttons. Plays reminder chime and automatically speaks only when `voice_enabled` is on.
   - Documented technical constraints regarding Expo Go lockscreen full-screen intents and local device notification boundaries.
+- Search bar in `MedicinesScreen` and `HistoryScreen` filtering by medicine name, instructions, or person name.
+- PDF Adherence Report (`src/lib/pdfReport.ts`): Generates and shares a localized (FR/AR/EN, `<html dir="rtl" lang="ar">` RTL-aware, zero-dose `0%` safe, labeled `"Taken out of recorded doses"`) PDF report from `dose_logs` using `expo-print` and `expo-sharing`, accessible from `HistoryScreen`.
+- Phase 2 — English (`en`) language option across Welcome, Login, Register, Settings, Speech TTS (`en-US`), Notifications, and PDF export.
+- Phase 2 — Member self-medication: Members now have a `Medicines` tab and can add, edit, and delete medicines strictly scoped to their own linked care profile (enforced in UI and Supabase RLS).
+- Phase 2 — Advance & follow-up reminders: Configurable `reminder_minutes_before` (0–120 min, default 15) in Settings (`profiles.reminder_minutes_before`), immediate fallback to scheduled dose time when advance time already passed, plus an automatic 10-minute follow-up notification that cancels automatically when the dose is recorded.
 
 ## In progress
 
@@ -89,7 +94,6 @@
 ## Not started
 - Several times per day in one medicine (optional, only if time remains)
 - Calendar view of the schedule (bonus, late)
-- PDF report
 
 ## Supabase migrations
 | File name | Ran in Supabase |
@@ -103,3 +107,6 @@
 | `007_invites.sql` | yes |
 | `008_tighten_dose_logs_policy.sql` | yes |
 | `009_prevent_deleting_linked_care_profiles.sql` | yes |
+| `010_add_english_language.sql` | no |
+| `011_member_self_medication.sql` | no |
+| `012_reminder_minutes_before.sql` | no |

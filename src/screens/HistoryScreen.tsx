@@ -3,11 +3,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { theme } from '../constants/theme';
@@ -15,6 +17,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAppTheme } from '../hooks/useAppTheme';
 import { useTranslation } from '../i18n';
 import { formatDateDDMMYYYY, formatTimeHHMM } from '../lib/dateUtils';
+import { exportDoseReportPdf } from '../lib/pdfReport';
 import { supabase } from '../lib/supabase';
 import { CareProfile, DoseLog } from '../types/database';
 
@@ -23,7 +26,7 @@ type StatusFilter = 'all' | 'taken' | 'skipped';
 export default function HistoryScreen() {
   const { profile } = useAuth();
   const { fontSizes, colors, cardStyle, isHighContrast, isLarge } = useAppTheme();
-  const { t, isRTL } = useTranslation();
+  const { t, isRTL, lang } = useTranslation();
   const [logs, setLogs] = useState<DoseLog[]>([]);
   const [careProfiles, setCareProfiles] = useState<CareProfile[]>([]);
   const [profilesMap, setProfilesMap] = useState<Map<string, { name: string; color: string }>>(
@@ -32,6 +35,8 @@ export default function HistoryScreen() {
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [personFilter, setPersonFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isExporting, setIsExporting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const hasLoadedRef = useRef(false);
@@ -86,8 +91,10 @@ export default function HistoryScreen() {
     setProfilesMap(map);
 
     let fetchedLogs = (logsResult.data as DoseLog[]) ?? [];
-    if (profile.role === 'member' && memberProfileId) {
-      fetchedLogs = fetchedLogs.filter((l) => l.care_profile_id === memberProfileId);
+    if (profile.role === 'member') {
+      fetchedLogs = memberProfileId
+        ? fetchedLogs.filter((l) => l.care_profile_id === memberProfileId)
+        : [];
     }
 
     setLogs(fetchedLogs);
@@ -108,8 +115,49 @@ export default function HistoryScreen() {
     if (personFilter !== 'all' && log.care_profile_id !== personFilter) {
       return false;
     }
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const personName = log.care_profile_id
+        ? (profilesMap.get(log.care_profile_id)?.name ?? '').toLowerCase()
+        : '';
+      const medMatch = log.medicine_name.toLowerCase().includes(q);
+      const instrMatch = (log.instructions ?? '').toLowerCase().includes(q);
+      const personMatch = personName.includes(q);
+      if (!medMatch && !instrMatch && !personMatch) {
+        return false;
+      }
+    }
     return true;
   });
+
+  async function handleExportPdf() {
+    if (filteredLogs.length === 0) {
+      Alert.alert(t.exportPdfReport, t.pdfNoDataToExport);
+      return;
+    }
+    setIsExporting(true);
+    try {
+      await exportDoseReportPdf({
+        logs: filteredLogs,
+        profilesMap,
+        householdName: profile?.display_name,
+        isRTL,
+        lang,
+        t,
+      });
+    } catch (err) {
+      console.error('PDF export error:', err);
+      const detail =
+        __DEV__ && err instanceof Error
+          ? `\n\n${err.message}`
+          : __DEV__ && err
+            ? `\n\n${String(err)}`
+            : '';
+      Alert.alert(t.exportPdfReport, `${t.pdfExportError}${detail}`);
+    } finally {
+      setIsExporting(false);
+    }
+  }
 
   const isAdmin = profile?.role === 'admin';
 
@@ -118,6 +166,45 @@ export default function HistoryScreen() {
       <Text style={[styles.subtitle, { fontSize: fontSizes.body, color: colors.textMuted }, isRTL && styles.textRTL]}>
         {isAdmin ? t.historySubtitleAdmin : t.historySubtitleMember}
       </Text>
+
+      <View
+        style={[
+          styles.searchContainer,
+          { backgroundColor: colors.surface, borderColor: isHighContrast ? '#111827' : theme.colors.border },
+          isRTL && styles.rowRTL,
+        ]}
+      >
+        <Ionicons name="search-outline" size={18} color={colors.textMuted} />
+        <TextInput
+          style={[styles.searchInput, { fontSize: fontSizes.body, color: colors.text }, isRTL && styles.textRTL]}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder={t.searchHistoryPlaceholder}
+          placeholderTextColor={colors.textMuted}
+          returnKeyType="search"
+        />
+        {searchQuery ? (
+          <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      <Pressable
+        style={[
+          styles.exportBtn,
+          isHighContrast && { borderColor: '#111827', borderWidth: 2 },
+          isExporting && { opacity: 0.6 },
+          isRTL && styles.rowRTL,
+        ]}
+        onPress={handleExportPdf}
+        disabled={isExporting}
+      >
+        <Ionicons name="document-text-outline" size={fontSizes.body} color={theme.colors.primary} />
+        <Text style={[styles.exportBtnText, { fontSize: fontSizes.label }]}>
+          {isExporting ? t.exportingPdf : t.exportPdfReport}
+        </Text>
+      </Pressable>
 
       <View style={styles.filterSection}>
         <View style={[styles.statusChipsRow, isRTL && styles.rowRTL]}>
@@ -215,10 +302,10 @@ export default function HistoryScreen() {
         renderItem={({ item }) => {
           const personInfo = item.care_profile_id
             ? profilesMap.get(item.care_profile_id) ?? {
-                name: 'Removed person',
+                name: t.removedPerson,
                 color: theme.colors.textMuted,
               }
-            : { name: 'Removed person', color: theme.colors.textMuted };
+            : { name: t.removedPerson, color: theme.colors.textMuted };
 
           const initial = personInfo.name.charAt(0).toUpperCase();
           const isTaken = item.status === 'taken';
@@ -302,9 +389,40 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     marginTop: theme.spacing.xs,
-    marginBottom: theme.spacing.md,
+    marginBottom: theme.spacing.sm,
     fontSize: theme.typography.body,
     color: theme.colors.textMuted,
+  },
+  searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: theme.radius.md,
+    paddingHorizontal: theme.spacing.md,
+    minHeight: 46,
+    marginBottom: theme.spacing.sm,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: 8,
+  },
+  exportBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#EDF5F2',
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
+    borderRadius: theme.radius.md,
+    paddingVertical: 10,
+    paddingHorizontal: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+  },
+  exportBtnText: {
+    color: theme.colors.primary,
+    fontWeight: '700',
   },
   filterSection: {
     marginBottom: theme.spacing.md,

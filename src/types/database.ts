@@ -1,14 +1,16 @@
 export type UserRole = 'admin' | 'member';
+export type AppLanguage = 'fr' | 'ar' | 'en';
 
 export type Profile = {
   id: string;
   family_id: string;
   role: UserRole;
   display_name: string;
-  language: 'fr' | 'ar';
+  language: AppLanguage;
   large_text: boolean;
   high_contrast: boolean;
   voice_enabled: boolean;
+  reminder_minutes_before?: number;
 };
 
 export type CareProfile = {

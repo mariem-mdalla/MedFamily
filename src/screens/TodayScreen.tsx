@@ -16,6 +16,7 @@ import { theme } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '../i18n';
 import { formatDateDDMMYYYY } from '../lib/dateUtils';
+import { cancelFollowUpRemindersForSchedule } from '../lib/medicationReminders';
 import { supabase } from '../lib/supabase';
 import { RootStackParamList } from '../navigation/types';
 import { MedicationWithSchedules } from '../types/database';
@@ -65,6 +66,7 @@ export default function TodayScreen() {
   const [actionMessage, setActionMessage] = useState('');
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [speakingOccurrenceId, setSpeakingOccurrenceId] = useState<string | null>(null);
+  const [memberCareProfileId, setMemberCareProfileId] = useState<string | null>(null);
   const hasLoadedRef = useRef(false);
 
   const todayDateString = getTodayDateString();
@@ -113,6 +115,7 @@ export default function TodayScreen() {
         }
       }
     }
+    setMemberCareProfileId(memberCareProfileId);
 
     const { data: medsData, error: medsError } = await supabase
       .from('medications')
@@ -232,14 +235,16 @@ export default function TodayScreen() {
     }, [profile?.family_id]),
   );
 
-  function showVoiceInstallHelp(isAr: boolean) {
+  function showVoiceInstallHelp() {
     setActionMessage(t.voiceNotInstalledAction);
     Alert.alert(t.voiceNotInstalledTitle, t.voiceNotInstalledMessage, [{ text: t.ok }]);
   }
 
   async function handleHearThis(dose: TodayDose) {
-    const isAr = profile?.language === 'ar';
-    const langCode = isAr ? 'ar-SA' : 'fr-FR';
+    const lang = profile?.language ?? 'fr';
+    const isAr = lang === 'ar';
+    const isEn = lang === 'en';
+    const langCode = isAr ? 'ar-SA' : isEn ? 'en-US' : 'fr-FR';
 
     if (speakingOccurrenceId === dose.occurrenceId) {
       Speech.stop();
@@ -260,11 +265,14 @@ export default function TodayScreen() {
           if (isAr) {
             return l.startsWith('ar') || id.includes('ar');
           }
+          if (isEn) {
+            return l === 'en-us' || l.startsWith('en') || id.includes('eng') || id.includes('english');
+          }
           return l === 'fr-fr' || l.startsWith('fr') || id.includes('fra') || id.includes('french');
         });
 
         if (!matchingVoice) {
-          showVoiceInstallHelp(isAr);
+          showVoiceInstallHelp();
           return;
         }
 
@@ -294,7 +302,9 @@ export default function TodayScreen() {
 
       const phrase = isAr
         ? `حان وقت تناول ${currentDose.medicineName}`
-        : `Il est temps de prendre ${currentDose.medicineName}`;
+        : isEn
+          ? `It is time to take ${currentDose.medicineName}`
+          : `Il est temps de prendre ${currentDose.medicineName}`;
 
       Speech.speak(phrase, {
         language: langCode,
@@ -309,7 +319,7 @@ export default function TodayScreen() {
         },
         onError: () => {
           setSpeakingOccurrenceId(null);
-          showVoiceInstallHelp(isAr);
+          showVoiceInstallHelp();
         },
       });
     }
@@ -342,6 +352,7 @@ export default function TodayScreen() {
     if (error) {
       if (error.code === '23505' || error.message.includes('dose_logs_occurrence_unique')) {
         setActionMessage(t.alreadyRecorded);
+        await cancelFollowUpRemindersForSchedule(dose.scheduleId, todayDateString);
         await loadTodayDoses();
         return;
       }
@@ -349,6 +360,7 @@ export default function TodayScreen() {
       return;
     }
 
+    await cancelFollowUpRemindersForSchedule(dose.scheduleId, todayDateString);
     await loadTodayDoses();
   }
 
@@ -444,7 +456,7 @@ export default function TodayScreen() {
               <Text style={[styles.emptyText, isRTL && styles.textRTL]}>
                 {t.noDosesSubtitle}
               </Text>
-              {profile?.role === 'admin' ? (
+              {profile?.role === 'admin' || (profile?.role === 'member' && Boolean(memberCareProfileId)) ? (
                 <Pressable
                   style={[styles.addMedicineBtn, isRTL && styles.rowRTL]}
                   onPress={() => navigation.navigate('AddMedicine')}

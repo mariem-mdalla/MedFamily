@@ -1,28 +1,29 @@
 import { useEffect, useState } from 'react';
 import { I18nManager } from 'react-native';
 import { useAuth } from '../context/AuthContext';
+import { AppLanguage } from '../types/database';
 import { en, TranslationKeys } from './en';
 import { fr } from './fr';
 import { ar } from './ar';
 
-export type { TranslationKeys };
+export type { AppLanguage, TranslationKeys };
 
-const dictionaries: Record<'en' | 'fr' | 'ar', TranslationKeys> = {
+const dictionaries: Record<AppLanguage, TranslationKeys> = {
   en,
   fr: { ...en, ...fr },
   ar: { ...en, ...ar },
 };
 
-let globalGuestLanguage: 'fr' | 'ar' = 'fr';
+let globalGuestLanguage: AppLanguage = 'fr';
 const languageListeners = new Set<() => void>();
 
-export function setGuestLanguage(lang: 'fr' | 'ar') {
+export function setGuestLanguage(lang: AppLanguage) {
   globalGuestLanguage = lang;
   languageListeners.forEach((fn) => fn());
 }
 
-export function getTranslation(language?: 'fr' | 'ar' | null): TranslationKeys {
-  const lang = language === 'ar' ? 'ar' : 'fr';
+export function getTranslation(language?: AppLanguage | null): TranslationKeys {
+  const lang: AppLanguage = language === 'ar' ? 'ar' : language === 'en' ? 'en' : 'fr';
   return dictionaries[lang] ?? dictionaries.en;
 }
 
@@ -38,7 +39,7 @@ export function useTranslation() {
     };
   }, []);
 
-  const lang = (profile?.language ?? globalGuestLanguage) as 'fr' | 'ar';
+  const lang = (profile?.language ?? globalGuestLanguage) as AppLanguage;
   const isRTL = lang === 'ar';
   const t = dictionaries[lang] ?? dictionaries.en;
 

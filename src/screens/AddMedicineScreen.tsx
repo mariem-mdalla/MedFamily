@@ -47,10 +47,15 @@ export default function AddMedicineScreen({ navigation }: AddMedicineScreenProps
       }
 
       const profiles = (data as CareProfile[]) ?? [];
-      setCareProfiles(profiles);
-
       const linked = profiles.find((cp) => cp.linked_user_id === profile.id);
-      setDefaultCareProfileId(linked?.id ?? profiles[0]?.id ?? '');
+
+      if (profile.role === 'member') {
+        setCareProfiles(linked ? [linked] : []);
+        setDefaultCareProfileId(linked?.id ?? '');
+      } else {
+        setCareProfiles(profiles);
+        setDefaultCareProfileId(linked?.id ?? profiles[0]?.id ?? '');
+      }
       setIsLoading(false);
     }
 
@@ -59,19 +64,21 @@ export default function AddMedicineScreen({ navigation }: AddMedicineScreenProps
     return () => {
       isMounted = false;
     };
-  }, [profile?.id]);
+  }, [profile?.id, profile?.role]);
 
   async function handleSave(values: MedicineFormValues): Promise<string | null> {
     if (!profile) {
-      return 'Your household profile is not ready yet.';
+      return t.profileNotReady;
     }
 
-    if (profile.role !== 'admin') {
-      return 'Only an admin can add medicines.';
+    if (profile.role === 'member') {
+      if (!defaultCareProfileId || values.careProfileId !== defaultCareProfileId) {
+        return t.onlyOwnProfileError;
+      }
     }
 
     if (!values.careProfileId) {
-      return 'Select who this medicine is for.';
+      return t.selectPerson;
     }
 
     const monthlyDay = values.dayOfMonth.trim() ? Number(values.dayOfMonth) : null;
@@ -119,6 +126,8 @@ export default function AddMedicineScreen({ navigation }: AddMedicineScreenProps
       return schedError?.message ?? 'Could not save the schedule.';
     }
 
+    const targetCp = careProfiles.find((cp) => cp.id === values.careProfileId);
+
     try {
       await scheduleMedicationReminder({
         medicationName: values.name,
@@ -130,7 +139,10 @@ export default function AddMedicineScreen({ navigation }: AddMedicineScreenProps
         dayOfMonth: values.recurrence === 'monthly' ? monthlyDay : null,
         language: profile.language,
         scheduleId: savedSchedule.id,
+        minutesBefore: profile.reminder_minutes_before ?? 15,
         careProfileId: values.careProfileId,
+        careProfileName: targetCp?.display_name ?? '',
+        careProfileColor: targetCp?.color ?? '',
       });
     } catch {
     }

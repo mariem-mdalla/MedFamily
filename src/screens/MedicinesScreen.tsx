@@ -9,6 +9,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { theme } from '../constants/theme';
@@ -31,8 +32,10 @@ export default function MedicinesScreen() {
   const [careProfilesMap, setCareProfilesMap] = useState<Map<string, { name: string; color: string }>>(
     new Map(),
   );
+  const [memberCareProfileId, setMemberCareProfileId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [message, setMessage] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const hasLoadedRef = useRef(false);
 
   async function loadMedicines(silent = false) {
@@ -57,7 +60,7 @@ export default function MedicinesScreen() {
         .order('name'),
       supabase
         .from('care_profiles')
-        .select('id, display_name, color')
+        .select('id, display_name, color, linked_user_id')
         .eq('family_id', profile.family_id),
     ]);
 
@@ -69,13 +72,25 @@ export default function MedicinesScreen() {
     }
 
     const map = new Map<string, { name: string; color: string }>();
+    let linkedCpId: string | null = null;
     if (cpResult.data) {
       for (const cp of cpResult.data) {
         map.set(cp.id, { name: cp.display_name, color: cp.color });
+        if (cp.linked_user_id === profile.id) {
+          linkedCpId = cp.id;
+        }
       }
     }
     setCareProfilesMap(map);
-    setMedicines((medsResult.data as MedicationWithSchedules[]) ?? []);
+    setMemberCareProfileId(linkedCpId);
+
+    let fetchedMeds = (medsResult.data as MedicationWithSchedules[]) ?? [];
+    if (profile.role === 'member') {
+      fetchedMeds = linkedCpId
+        ? fetchedMeds.filter((m) => m.care_profile_id === linkedCpId)
+        : [];
+    }
+    setMedicines(fetchedMeds);
   }
 
   useFocusEffect(
@@ -124,11 +139,51 @@ export default function MedicinesScreen() {
     );
   }
 
+  const filteredMedicines = medicines.filter((med) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const personName = (careProfilesMap.get(med.care_profile_id)?.name ?? '').toLowerCase();
+    return (
+      med.name.toLowerCase().includes(q) ||
+      (med.instructions ?? '').toLowerCase().includes(q) ||
+      (med.dose_amount ?? '').toLowerCase().includes(q) ||
+      personName.includes(q)
+    );
+  });
+
+  const canAddMedicine =
+    profile?.role === 'admin' || (profile?.role === 'member' && Boolean(memberCareProfileId));
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <Text style={[styles.message, { fontSize: fontSizes.body, color: colors.textMuted }, isRTL && styles.textRTL]}>{t.medicinesSubtitle}</Text>
+      <Text style={[styles.message, { fontSize: fontSizes.body, color: colors.textMuted }, isRTL && styles.textRTL]}>
+        {profile?.role === 'admin' ? t.medicinesSubtitle : t.medicinesSubtitleMember}
+      </Text>
 
-      {profile?.role === 'admin' ? (
+      <View
+        style={[
+          styles.searchContainer,
+          { backgroundColor: colors.surface, borderColor: isHighContrast ? '#111827' : theme.colors.border },
+          isRTL && styles.rowRTL,
+        ]}
+      >
+        <Ionicons name="search-outline" size={18} color={colors.textMuted} />
+        <TextInput
+          style={[styles.searchInput, { fontSize: fontSizes.body, color: colors.text }, isRTL && styles.textRTL]}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder={t.searchMedicinesPlaceholder}
+          placeholderTextColor={colors.textMuted}
+          returnKeyType="search"
+        />
+        {searchQuery ? (
+          <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {canAddMedicine ? (
         <Pressable
           style={[styles.button, buttonStyle, isRTL && styles.rowRTL]}
           onPress={() => navigation.navigate('AddMedicine')}
@@ -142,30 +197,37 @@ export default function MedicinesScreen() {
       {message ? <Text style={[styles.feedback, isRTL && styles.textRTL]}>{message}</Text> : null}
 
       <FlatList
-        data={medicines}
+        data={filteredMedicines}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.list}
         ListEmptyComponent={
           !isLoading ? (
             <View style={styles.emptyContainer}>
               <Ionicons name="medkit-outline" size={40} color={theme.colors.secondary} />
-              <Text style={[styles.emptyTitle, { fontSize: fontSizes.section, color: colors.text }, isRTL && styles.textRTL]}>{t.noMedicinesSaved}</Text>
-              <Text style={[styles.emptyText, { fontSize: fontSizes.body, color: colors.textMuted }, isRTL && styles.textRTL]}>{t.noMedicinesSubtitle}</Text>
+              <Text style={[styles.emptyTitle, { fontSize: fontSizes.section, color: colors.text }, isRTL && styles.textRTL]}>
+                {medicines.length > 0 && searchQuery.trim() ? t.noSearchResults : t.noMedicinesSaved}
+              </Text>
+              {medicines.length === 0 ? (
+                <Text style={[styles.emptyText, { fontSize: fontSizes.body, color: colors.textMuted }, isRTL && styles.textRTL]}>{t.noMedicinesSubtitle}</Text>
+              ) : null}
             </View>
           ) : undefined
         }
         renderItem={({ item }) => {
           const personInfo = careProfilesMap.get(item.care_profile_id) ?? {
-            name: 'Removed person',
+            name: t.removedPerson,
             color: theme.colors.textMuted,
           };
           const initial = personInfo.name.charAt(0).toUpperCase();
+          const canManageItem =
+            profile?.role === 'admin' ||
+            (Boolean(memberCareProfileId) && item.care_profile_id === memberCareProfileId);
 
           return (
             <View style={[styles.card, cardStyle]}>
               <View style={[styles.cardHeader, isRTL && styles.rowRTL]}>
                 <Text style={[styles.cardTitle, { fontSize: fontSizes.section, color: colors.text }, isRTL && styles.textRTL]}>{item.name}</Text>
-                {profile?.role === 'admin' ? (
+                {canManageItem ? (
                   <View style={[styles.cardActions, isRTL && styles.rowRTL]}>
                     <Pressable
                       style={styles.iconBtn}
@@ -233,9 +295,23 @@ const styles = StyleSheet.create({
   },
   message: {
     marginTop: theme.spacing.xs,
-    marginBottom: theme.spacing.md,
+    marginBottom: theme.spacing.sm,
     fontSize: theme.typography.body,
     color: theme.colors.textMuted,
+  },
+  searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: theme.radius.md,
+    paddingHorizontal: theme.spacing.md,
+    minHeight: 46,
+    marginBottom: theme.spacing.md,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: 8,
   },
   button: {
     minHeight: theme.touchTarget.minHeight,

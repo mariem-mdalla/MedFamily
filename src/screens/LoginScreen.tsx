@@ -1,4 +1,5 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -20,6 +21,7 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
   const { t, isRTL, lang, setGuestLanguage } = useTranslation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -49,17 +51,28 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
   return (
     <View style={styles.container}>
       <View style={[styles.langRow, isRTL && styles.rowRTL]}>
-        <Pressable
-          style={styles.langPill}
-          onPress={() => {
-            const next = lang === 'ar' ? 'fr' : 'ar';
-            setGuestLanguage(next);
-            I18nManager.allowRTL(false);
-            I18nManager.forceRTL(false);
-          }}
-        >
-          <Text style={styles.langPillText}>{lang === 'ar' ? 'Français' : 'العربية'}</Text>
-        </Pressable>
+        {(
+          [
+            { code: 'fr', label: 'Français' },
+            { code: 'en', label: 'English' },
+            { code: 'ar', label: 'العربية' },
+          ] as const
+        ).map((item) => {
+          const active = lang === item.code;
+          return (
+            <Pressable
+              key={item.code}
+              style={[styles.langPill, active && styles.langPillActive]}
+              onPress={() => {
+                setGuestLanguage(item.code);
+                I18nManager.allowRTL(false);
+                I18nManager.forceRTL(false);
+              }}
+            >
+              <Text style={[styles.langPillText, active && styles.langPillTextActive]}>{item.label}</Text>
+            </Pressable>
+          );
+        })}
       </View>
 
       <Text style={[styles.title, isRTL && styles.textRTL]}>{t.signIn}</Text>
@@ -74,14 +87,27 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
         autoCapitalize="none"
         keyboardType="email-address"
       />
-      <TextInput
-        style={[styles.input, isRTL && styles.inputRTL]}
-        placeholder={t.passwordPlaceholder}
-        placeholderTextColor={theme.colors.textMuted}
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-      />
+      <View style={[styles.passwordContainer, isRTL && styles.rowRTL]}>
+        <TextInput
+          style={[styles.passwordInput, isRTL && styles.inputRTL]}
+          placeholder={t.passwordPlaceholder}
+          placeholderTextColor={theme.colors.textMuted}
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry={!showPassword}
+        />
+        <Pressable
+          style={styles.eyeButton}
+          onPress={() => setShowPassword((prev) => !prev)}
+          hitSlop={8}
+        >
+          <Ionicons
+            name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+            size={20}
+            color={theme.colors.textMuted}
+          />
+        </Pressable>
+      </View>
 
       {message ? <Text style={[styles.feedback, isRTL && styles.textRTL]}>{message}</Text> : null}
 
@@ -110,20 +136,28 @@ const styles = StyleSheet.create({
   langRow: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
+    gap: 6,
     marginBottom: theme.spacing.md,
   },
   langPill: {
     backgroundColor: theme.colors.surface,
     borderWidth: 1,
     borderColor: theme.colors.border,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: theme.radius.full,
+  },
+  langPillActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
   },
   langPillText: {
     fontSize: theme.typography.small,
     fontWeight: '700',
     color: theme.colors.primary,
+  },
+  langPillTextActive: {
+    color: theme.colors.surface,
   },
   title: {
     fontSize: theme.typography.title,
@@ -146,6 +180,29 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.sm,
     fontSize: theme.typography.body,
     color: theme.colors.text,
+  },
+  passwordContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.md,
+    minHeight: theme.touchTarget.minHeight,
+    marginBottom: theme.spacing.sm,
+  },
+  passwordInput: {
+    flex: 1,
+    minHeight: theme.touchTarget.minHeight,
+    paddingHorizontal: theme.spacing.md,
+    fontSize: theme.typography.body,
+    color: theme.colors.text,
+  },
+  eyeButton: {
+    paddingHorizontal: theme.spacing.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    minHeight: theme.touchTarget.minHeight,
   },
   feedback: {
     marginBottom: theme.spacing.sm,

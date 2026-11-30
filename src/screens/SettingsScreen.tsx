@@ -19,8 +19,10 @@ import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '../i18n';
 import { scheduleTestReminder } from '../lib/medicationReminders';
 import { openManual } from '../lib/pdfManual';
+import { rebuildAllReminders } from '../lib/scheduleReminders';
 import { supabase } from '../lib/supabase';
 import { RootStackParamList } from '../navigation/types';
+import { AppLanguage } from '../types/database';
 
 export default function SettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -29,7 +31,11 @@ export default function SettingsScreen() {
 
   const [name, setName] = useState(profile?.display_name ?? '');
   const [isSavingName, setIsSavingName] = useState(false);
-  const [language, setLanguage] = useState<'fr' | 'ar'>(profile?.language ?? 'fr');
+  const [language, setLanguage] = useState<AppLanguage>(profile?.language ?? 'fr');
+  const [minutesBeforeText, setMinutesBeforeText] = useState(
+    String(profile?.reminder_minutes_before ?? 15),
+  );
+  const [isSavingMinutes, setIsSavingMinutes] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(profile?.voice_enabled ?? false);
   const [largeText, setLargeText] = useState(profile?.large_text ?? false);
   const [highContrast, setHighContrast] = useState(profile?.high_contrast ?? false);
@@ -42,6 +48,7 @@ export default function SettingsScreen() {
     if (profile) {
       setName(profile.display_name);
       setLanguage(profile.language);
+      setMinutesBeforeText(String(profile.reminder_minutes_before ?? 15));
       setVoiceEnabled(profile.voice_enabled);
       setLargeText(profile.large_text);
       setHighContrast(profile.high_contrast);
@@ -148,7 +155,37 @@ export default function SettingsScreen() {
     setStatusMessage(t.highContrastSaved);
   }
 
-  async function handleChangeLanguage(nextLang: 'fr' | 'ar') {
+  async function handleSaveMinutesBefore() {
+    if (!profile) return;
+    const trimmed = minutesBeforeText.trim();
+    const parsed = Number(trimmed);
+    if (!trimmed || !Number.isInteger(parsed) || parsed < 0 || parsed > 120) {
+      setErrorMessage(t.reminderBeforeInvalid);
+      return;
+    }
+
+    setIsSavingMinutes(true);
+    setErrorMessage('');
+    setStatusMessage('');
+
+    const { error } = await supabase
+      .from('profiles')
+      .update({ reminder_minutes_before: parsed })
+      .eq('id', profile.id);
+
+    setIsSavingMinutes(false);
+
+    if (error) {
+      setErrorMessage(error.message);
+      return;
+    }
+
+    await refreshProfile();
+    rebuildAllReminders({ ...profile, reminder_minutes_before: parsed }, supabase).catch(() => {});
+    setStatusMessage(t.reminderBeforeSaved);
+  }
+
+  async function handleChangeLanguage(nextLang: AppLanguage) {
     if (!profile || language === nextLang) return;
     setLanguage(nextLang);
     setErrorMessage('');
@@ -166,6 +203,7 @@ export default function SettingsScreen() {
     }
 
     await refreshProfile();
+    rebuildAllReminders({ ...profile, language: nextLang }, supabase).catch(() => {});
 
     I18nManager.allowRTL(false);
     I18nManager.forceRTL(false);
@@ -185,6 +223,8 @@ export default function SettingsScreen() {
   }
 
   const hasNameChanged = name.trim() !== (profile?.display_name ?? '');
+  const hasMinutesChanged =
+    minutesBeforeText.trim() !== String(profile?.reminder_minutes_before ?? 15);
 
   const dynTextSize = largeText ? 18 : 15;
   const dynTitleSize = largeText ? 25 : 18;
@@ -268,42 +308,38 @@ export default function SettingsScreen() {
             {t.language}
           </Text>
           <View style={[styles.langRow, isRTL && styles.rowRTL]}>
-            <Pressable
-              style={[
-                styles.langChip,
-                language === 'fr' ? styles.langChipSelected : null,
-                highContrast && language !== 'fr' ? { borderColor: '#111827' } : null,
-              ]}
-              onPress={() => handleChangeLanguage('fr')}
-            >
-              <Text
-                style={[
-                  styles.langChipText,
-                  { fontSize: dynTextSize },
-                  language === 'fr' ? styles.langChipTextSelected : null,
-                ]}
-              >
-                Français
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[
-                styles.langChip,
-                language === 'ar' ? styles.langChipSelected : null,
-                highContrast && language !== 'ar' ? { borderColor: '#111827' } : null,
-              ]}
-              onPress={() => handleChangeLanguage('ar')}
-            >
-              <Text
-                style={[
-                  styles.langChipText,
-                  { fontSize: dynTextSize },
-                  language === 'ar' ? styles.langChipTextSelected : null,
-                ]}
-              >
-                العربية
-              </Text>
-            </Pressable>
+            {(
+              [
+                { code: 'fr', label: 'Français' },
+                { code: 'en', label: 'English' },
+                { code: 'ar', label: 'العربية' },
+              ] as const
+            ).map((item) => {
+              const isSelected = language === item.code;
+              return (
+                <Pressable
+                  key={item.code}
+                  style={[
+                    styles.langChip,
+                    isSelected ? styles.langChipSelected : null,
+                    highContrast && !isSelected ? { borderColor: '#111827' } : null,
+                  ]}
+                  onPress={() => handleChangeLanguage(item.code)}
+                >
+                  <Text
+                    style={[
+                      styles.langChipText,
+                      { fontSize: dynTextSize },
+                      isSelected ? styles.langChipTextSelected : null,
+                    ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
       </View>
@@ -359,6 +395,47 @@ export default function SettingsScreen() {
             <Text style={[styles.testReminderText, { fontSize: dynHelperSize }]}>{t.testReminderBtn}</Text>
           </Pressable>
         ) : null}
+
+        <View style={styles.fieldBlock}>
+          <Text style={[styles.label, { fontSize: dynTextSize, color: dynTextColor }, isRTL && styles.textRTL]}>
+            {t.reminderBeforeLabel}
+          </Text>
+          <Text style={[styles.helperText, { fontSize: dynHelperSize, color: dynLabelColor }, isRTL && styles.textRTL]}>
+            {t.reminderBeforeHelper}
+          </Text>
+          <View style={[styles.nameRow, isRTL && styles.rowRTL]}>
+            <TextInput
+              style={[
+                styles.nameInput,
+                { fontSize: dynTextSize, color: dynTextColor },
+                highContrast ? { borderColor: '#111827', borderWidth: 1.5 } : null,
+                isRTL && styles.inputRTL,
+              ]}
+              value={minutesBeforeText}
+              onChangeText={setMinutesBeforeText}
+              keyboardType="number-pad"
+              maxLength={3}
+              placeholder="15"
+              placeholderTextColor={theme.colors.textMuted}
+            />
+            <Text style={[styles.label, { fontSize: dynTextSize, color: dynLabelColor }]}>
+              {t.minutesUnit}
+            </Text>
+            {hasMinutesChanged ? (
+              <Pressable
+                style={[styles.saveNameBtn, isSavingMinutes ? styles.saveNameBtnDisabled : null]}
+                onPress={handleSaveMinutesBefore}
+                disabled={isSavingMinutes}
+              >
+                {isSavingMinutes ? (
+                  <ActivityIndicator size="small" color={theme.colors.surface} />
+                ) : (
+                  <Text style={[styles.saveNameBtnText, { fontSize: dynTextSize }]}>{t.save}</Text>
+                )}
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
 
         <View style={[styles.switchRow, isRTL && styles.rowRTL]}>
           <View style={[styles.switchLabelContainer, isRTL ? { marginLeft: theme.spacing.md, marginRight: 0 } : null]}>

@@ -26,6 +26,16 @@ export default function WelcomeScreen({ navigation }: WelcomeScreenProps) {
             <Text style={[styles.langText, lang === 'fr' && styles.langTextActive]}>Français</Text>
           </Pressable>
           <Pressable
+            style={[styles.langBtn, lang === 'en' && styles.langBtnActive]}
+            onPress={() => {
+              setGuestLanguage('en');
+              I18nManager.allowRTL(false);
+              I18nManager.forceRTL(false);
+            }}
+          >
+            <Text style={[styles.langText, lang === 'en' && styles.langTextActive]}>English</Text>
+          </Pressable>
+          <Pressable
             style={[styles.langBtn, lang === 'ar' && styles.langBtnActive]}
             onPress={() => {
               setGuestLanguage('ar');
@@ -82,7 +92,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
   },
   langBtn: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: theme.radius.full,
   },

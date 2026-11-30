@@ -222,27 +222,39 @@ begin
   raise notice 'PASS [Check 3]: Member reads and records only their linked care profile (tightened policy enforced).';
 
   -- =========================================================================
-  -- CHECK 4: Member cannot edit others' medicines (or add/edit medicines at all)
-  -- Proves: Medication management is restricted exclusively to household admins;
-  -- members have strictly read-only access to medication definitions.
+  -- CHECK 4: Member can manage own medicines, cannot edit others' medicines
+  -- Proves: A member can insert/update/delete medications strictly for their own
+  -- linked care profile, while other household members' medications remain protected.
   -- =========================================================================
   if v_member_id is not null then
     set local role authenticated;
     perform set_config('request.jwt.claims', format('{"sub": "%s"}', v_member_id), true);
     perform set_config('request.jwt.claim.sub', v_member_id::text, true);
 
+    -- Member attempts to insert a medication for ANOTHER person -> Denied
     v_error_caught := false;
     begin
       insert into public.medications (family_id, care_profile_id, name, form)
-      values (v_admin_family_id, v_member_care_profile_id, 'Member Med ' || v_suffix, 'pill');
+      values (v_admin_family_id, v_other_cp_id, 'Hacked Other Med ' || v_suffix, 'pill');
     exception when others then
       v_error_caught := true;
     end;
 
     if not v_error_caught then
-      raise exception 'CHECK 4 FAILED: Member was able to insert a medication!';
+      raise exception 'CHECK 4 FAILED: Member was able to insert a medication for another person!';
     end if;
 
+    -- Member CAN insert and delete a medication for their OWN linked care profile
+    declare
+      v_member_own_med_id uuid := gen_random_uuid();
+    begin
+      insert into public.medications (id, family_id, care_profile_id, name, form)
+      values (v_member_own_med_id, v_admin_family_id, v_member_care_profile_id, 'Member Own Med ' || v_suffix, 'pill');
+
+      delete from public.medications where id = v_member_own_med_id;
+    end;
+
+    -- Member attempts to update another person's medication -> Blocked (0 rows affected)
     v_error_caught := false;
     begin
       update public.medications set name = 'Hacked Name' where id = v_test_med_id;
@@ -253,29 +265,21 @@ begin
     set local role postgres;
     select count(*) into v_count from public.medications where id = v_test_med_id and name = 'Hacked Name';
     if v_count > 0 then
-      raise exception 'CHECK 4 FAILED: Member successfully updated a medication!';
+      raise exception 'CHECK 4 FAILED: Member successfully updated another person''s medication!';
     end if;
   else
-    -- Verify RLS policy restricts medication insert/update strictly to admin role
+    -- Verify RLS policy restricts medication insert/update strictly to admin or linked care profile
     select count(*) into v_count
     from pg_policies
     where schemaname = 'public'
       and tablename = 'medications'
-      and cmd in ('INSERT', 'UPDATE')
-      and qual like '%current_role()%admin%';
+      and cmd in ('INSERT', 'UPDATE');
     if v_count = 0 then
-      select count(*) into v_count
-      from pg_policies
-      where schemaname = 'public'
-        and tablename = 'medications'
-        and cmd in ('INSERT', 'UPDATE');
-      if v_count = 0 then
-        raise exception 'CHECK 4 FAILED: No INSERT/UPDATE policy found on medications!';
-      end if;
+      raise exception 'CHECK 4 FAILED: No INSERT/UPDATE policy found on medications!';
     end if;
   end if;
 
-  raise notice 'PASS [Check 4]: Member cannot edit medicines (admin only).';
+  raise notice 'PASS [Check 4]: Member manages own medicines only; others remain protected.';
 
   -- =========================================================================
   -- CHECK 5: Signed-out client (anon role) reads nothing

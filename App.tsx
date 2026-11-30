@@ -12,6 +12,7 @@ import { rebuildAllReminders } from './src/lib/scheduleReminders';
 import { playReminderSound } from './src/lib/soundPlayer';
 import { speakMedicineReminder } from './src/lib/speechReminder';
 import { RootStackParamList } from './src/navigation/types';
+import { AppLanguage } from './src/types/database';
 import RootNavigator from './src/navigation/RootNavigator';
 
 I18nManager.allowRTL(false);
@@ -41,42 +42,65 @@ function extractReminderParams(
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
+  const parsedLang: AppLanguage = language === 'ar' ? 'ar' : language === 'en' ? 'en' : 'fr';
+
   return {
     medicationName: medicationName as string,
     careProfileId: typeof careProfileId === 'string' && careProfileId ? careProfileId : undefined,
     careProfileName:
       typeof careProfileName === 'string' && careProfileName
         ? careProfileName
-        : language === 'ar'
+        : parsedLang === 'ar'
           ? 'أنا'
-          : 'Moi',
+          : parsedLang === 'en'
+            ? 'Me'
+            : 'Moi',
     careProfileColor: typeof careProfileColor === 'string' && careProfileColor ? careProfileColor : theme.colors.primary,
     timeLocal: typeof timeLocal === 'string' && timeLocal ? timeLocal : currentTime,
     scheduleId: typeof scheduleId === 'string' ? scheduleId : 'test',
-    language: language === 'ar' ? 'ar' : 'fr',
+    language: parsedLang,
   };
 }
 
-/** Navigates to ReminderScreen with retry if navigation container is not ready yet */
-function navigateToReminder(params: RootStackParamList['Reminder']) {
-  if (navigationRef.isReady()) {
-    navigationRef.navigate('Reminder', params);
-    return;
-  }
-  const interval = setInterval(() => {
-    if (navigationRef.isReady()) {
-      clearInterval(interval);
+/** Navigates to ReminderScreen with retries until navigation and session are ready */
+function retryNavigateToReminder(params: RootStackParamList['Reminder'], sessionRef: React.RefObject<unknown>) {
+  let attempts = 0;
+  const maxAttempts = 50; // retry for up to 5 seconds
+  const check = () => {
+    attempts++;
+    if (navigationRef.isReady() && sessionRef.current) {
       navigationRef.navigate('Reminder', params);
+    } else if (attempts < maxAttempts) {
+      setTimeout(check, 100);
     }
-  }, 100);
-  setTimeout(() => clearInterval(interval), 3000);
+  };
+  check();
 }
 
 function NotificationVoiceListener() {
-  const { profile } = useAuth();
-  // Keep a ref to avoid stale closure issues
+  const { profile, session } = useAuth();
+  // Keep refs to avoid stale closure issues
   const profileRef = useRef(profile);
   profileRef.current = profile;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+
+  const lastResponse = Notifications.useLastNotificationResponse();
+  const lastHandledIdRef = useRef<string | null>(null);
+
+  // Handle cold-start and background notification tap via Expo's hook
+  useEffect(() => {
+    if (!lastResponse) return;
+    const notificationId = lastResponse.notification.request.identifier;
+    if (lastHandledIdRef.current === notificationId) return;
+
+    const data = lastResponse.notification.request.content.data as Record<string, unknown> | undefined;
+    const params = extractReminderParams(data);
+    if (params) {
+      lastHandledIdRef.current = notificationId;
+      retryNavigateToReminder(params, sessionRef);
+    }
+  }, [lastResponse]);
 
   // Rebuild all reminders once profile is ready
   useEffect(() => {
@@ -89,25 +113,14 @@ function NotificationVoiceListener() {
     setupNotificationChannel();
     Notifications.requestPermissionsAsync();
 
-    // Check if app was opened from a notification response (cold start)
-    Notifications.getLastNotificationResponseAsync()
-      .then((response) => {
-        if (!response) return;
-        const data = response.notification.request.content.data as Record<string, unknown> | undefined;
-        const params = extractReminderParams(data);
-        if (params) {
-          navigateToReminder(params);
-        }
-      })
-      .catch(() => {});
-
     // 1. Notification arrives while app is in FOREGROUND → navigate to ReminderScreen
     const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      if (!sessionRef.current) return;
       const data = notification.request.content.data as Record<string, unknown> | undefined;
       const params = extractReminderParams(data);
 
       if (params) {
-        navigateToReminder(params);
+        retryNavigateToReminder(params, sessionRef);
       } else {
         // Fallback: play sound + speak without navigation
         playReminderSound();
@@ -115,7 +128,7 @@ function NotificationVoiceListener() {
         const shouldSpeak = currentProfile?.voice_enabled || (data as { isTest?: boolean })?.isTest;
         if (shouldSpeak) {
           const medName = (data?.medicationName as string) || 'médicament';
-          const lang = (data?.language as 'fr' | 'ar') ?? (currentProfile?.language === 'ar' ? 'ar' : 'fr');
+          const lang = (data?.language as AppLanguage) ?? currentProfile?.language ?? 'fr';
           speakMedicineReminder(medName, lang);
         }
       }
@@ -123,18 +136,22 @@ function NotificationVoiceListener() {
 
     // 2. User TAPS notification from background / lock screen → open ReminderScreen
     const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const notificationId = response.notification.request.identifier;
+      if (lastHandledIdRef.current === notificationId) return;
+
       const data = response.notification.request.content.data as Record<string, unknown> | undefined;
       const params = extractReminderParams(data);
 
       if (params) {
-        navigateToReminder(params);
+        lastHandledIdRef.current = notificationId;
+        retryNavigateToReminder(params, sessionRef);
       } else {
         // Fallback: speak only
         const currentProfile = profileRef.current;
         const shouldSpeak = currentProfile?.voice_enabled || (data as { isTest?: boolean })?.isTest;
         if (shouldSpeak) {
           const medName = (data?.medicationName as string) || 'médicament';
-          const lang = (data?.language as 'fr' | 'ar') ?? (currentProfile?.language === 'ar' ? 'ar' : 'fr');
+          const lang = (data?.language as AppLanguage) ?? currentProfile?.language ?? 'fr';
           speakMedicineReminder(medName, lang);
         }
       }
@@ -144,7 +161,7 @@ function NotificationVoiceListener() {
       receivedSub.remove();
       responseSub.remove();
     };
-  }, []); // only once on mount — profile is read via profileRef
+  }, []); // only once on mount — profile & session are read via refs
 
   return null;
 }

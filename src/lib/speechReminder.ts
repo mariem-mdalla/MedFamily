@@ -1,18 +1,21 @@
 import * as Speech from 'expo-speech';
+import { AppLanguage } from '../types/database';
 
-export async function findMatchingVoice(lang: 'fr' | 'ar'): Promise<string | undefined> {
+export async function findMatchingVoice(lang: AppLanguage): Promise<string | undefined> {
   try {
     const voices = await Speech.getAvailableVoicesAsync();
     if (!voices || voices.length === 0) {
       return undefined;
     }
 
-    const isAr = lang === 'ar';
     const matchingVoice = voices.find((v) => {
       const l = v.language.toLowerCase();
       const id = v.identifier.toLowerCase();
-      if (isAr) {
+      if (lang === 'ar') {
         return l.startsWith('ar') || id.includes('ar');
+      }
+      if (lang === 'en') {
+        return l === 'en-us' || l.startsWith('en') || id.includes('eng') || id.includes('english');
       }
       return l === 'fr-fr' || l.startsWith('fr') || id.includes('fra') || id.includes('french');
     });
@@ -23,12 +26,14 @@ export async function findMatchingVoice(lang: 'fr' | 'ar'): Promise<string | und
   }
 }
 
-export async function speakMedicineReminder(medicineName: string, lang: 'fr' | 'ar'): Promise<void> {
-  const isAr = lang === 'ar';
-  const langCode = isAr ? 'ar-SA' : 'fr-FR';
-  const phrase = isAr
-    ? `حان وقت تناول ${medicineName}`
-    : `Il est temps de prendre ${medicineName}`;
+export async function speakMedicineReminder(medicineName: string, lang: AppLanguage): Promise<void> {
+  const langCode = lang === 'ar' ? 'ar-SA' : lang === 'en' ? 'en-US' : 'fr-FR';
+  const phrase =
+    lang === 'ar'
+      ? `حان وقت تناول ${medicineName}`
+      : lang === 'en'
+        ? `It is time to take ${medicineName}`
+        : `Il est temps de prendre ${medicineName}`;
 
   const voiceIdentifier = await findMatchingVoice(lang);
 

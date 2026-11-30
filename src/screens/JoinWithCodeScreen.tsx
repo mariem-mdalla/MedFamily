@@ -23,6 +23,7 @@ export default function JoinWithCodeScreen({ navigation }: JoinWithCodeScreenPro
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -146,14 +147,27 @@ export default function JoinWithCodeScreen({ navigation }: JoinWithCodeScreenPro
       />
 
       <Text style={[styles.fieldLabel, isRTL && styles.textRTL]}>{t.password}</Text>
-      <TextInput
-        style={[styles.input, isRTL && styles.inputRTL]}
-        placeholder={t.passwordPlaceholder}
-        placeholderTextColor={theme.colors.textMuted}
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-      />
+      <View style={[styles.passwordContainer, isRTL && styles.rowRTL]}>
+        <TextInput
+          style={[styles.passwordInput, isRTL && styles.inputRTL]}
+          placeholder={t.passwordPlaceholder}
+          placeholderTextColor={theme.colors.textMuted}
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry={!showPassword}
+        />
+        <Pressable
+          style={styles.eyeButton}
+          onPress={() => setShowPassword((prev) => !prev)}
+          hitSlop={8}
+        >
+          <Ionicons
+            name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+            size={20}
+            color={theme.colors.textMuted}
+          />
+        </Pressable>
+      </View>
 
       {errorMessage ? (
         <View style={[styles.errorBox, isRTL && styles.rowRTL]}>
@@ -233,6 +247,29 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.md,
     fontSize: theme.typography.body,
     color: theme.colors.text,
+  },
+  passwordContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.md,
+    minHeight: theme.touchTarget.minHeight,
+    marginBottom: theme.spacing.md,
+  },
+  passwordInput: {
+    flex: 1,
+    minHeight: theme.touchTarget.minHeight,
+    paddingHorizontal: theme.spacing.md,
+    fontSize: theme.typography.body,
+    color: theme.colors.text,
+  },
+  eyeButton: {
+    paddingHorizontal: theme.spacing.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    minHeight: theme.touchTarget.minHeight,
   },
   errorBox: {
     flexDirection: 'row',

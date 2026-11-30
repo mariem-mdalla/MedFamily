@@ -1,4 +1,5 @@
 import { Session } from '@supabase/supabase-js';
+import * as Notifications from 'expo-notifications';
 import { createContext, ReactNode, useContext, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { Profile } from '../types/database';
@@ -20,11 +21,29 @@ type AuthProviderProps = {
 async function loadProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, family_id, role, display_name, language, large_text, high_contrast, voice_enabled')
+    .select(
+      'id, family_id, role, display_name, language, large_text, high_contrast, voice_enabled, reminder_minutes_before',
+    )
     .eq('id', userId)
     .maybeSingle();
 
   if (error) {
+    if (error.message.includes('reminder_minutes_before')) {
+      const fallback = await supabase
+        .from('profiles')
+        .select('id, family_id, role, display_name, language, large_text, high_contrast, voice_enabled')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (fallback.error) {
+        throw fallback.error;
+      }
+      if (!fallback.data) {
+        await supabase.auth.signOut();
+        return null;
+      }
+      return { ...(fallback.data as Profile), reminder_minutes_before: 15 };
+    }
     throw error;
   }
 
@@ -33,7 +52,7 @@ async function loadProfile(userId: string): Promise<Profile | null> {
     return null;
   }
 
-  return data;
+  return data as Profile;
 }
 
 export function AuthProvider({ children }: AuthProviderProps) {
@@ -54,6 +73,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }
 
   async function signOut() {
+    try {
+      await Notifications.cancelAllScheduledNotificationsAsync();
+    } catch {
+      // non-blocking
+    }
+
     const { error } = await supabase.auth.signOut();
 
     if (error) {

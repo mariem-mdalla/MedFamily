@@ -21,11 +21,29 @@ export async function rebuildAllReminders(
     // Cancel all previously scheduled notifications
     await Notifications.cancelAllScheduledNotificationsAsync();
 
-    // Fetch care profiles for name/color lookup
-    const { data: cpRows } = await supabase
-      .from('care_profiles')
-      .select('id, display_name, color')
-      .eq('family_id', profile.family_id);
+    const minutesBefore = profile.reminder_minutes_before ?? 15;
+    const now = new Date();
+    const todayDateString = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+    // Fetch care profiles & today's dose logs so already-recorded doses skip today's follow-up
+    const [{ data: cpRows }, { data: todayLogs }] = await Promise.all([
+      supabase
+        .from('care_profiles')
+        .select('id, display_name, color')
+        .eq('family_id', profile.family_id),
+      supabase
+        .from('dose_logs')
+        .select('schedule_id, time_local')
+        .eq('family_id', profile.family_id)
+        .eq('occurrence_date', todayDateString),
+    ]);
+
+    const recordedTodayKeys = new Set<string>();
+    for (const log of todayLogs ?? []) {
+      if (log.schedule_id && log.time_local) {
+        recordedTodayKeys.add(`${log.schedule_id}_${log.time_local}`);
+      }
+    }
 
     const cpMap = new Map<string, { name: string; color: string }>();
     for (const cp of cpRows ?? []) {
@@ -62,6 +80,8 @@ export async function rebuildAllReminders(
             dayOfMonth: sch.day_of_month,
             language: profile.language,
             scheduleId: sch.id,
+            minutesBefore,
+            skipToday: recordedTodayKeys.has(`${sch.id}_${sch.time_local}`),
             careProfileId: med.care_profile_id as string,
             careProfileName: cpInfo?.name ?? '',
             careProfileColor: cpInfo?.color ?? '',
@@ -109,6 +129,8 @@ export async function rebuildAllReminders(
             dayOfMonth: sch.day_of_month,
             language: profile.language,
             scheduleId: sch.id,
+            minutesBefore,
+            skipToday: recordedTodayKeys.has(`${sch.id}_${sch.time_local}`),
             careProfileId: careProfileId,
             careProfileName: cpInfo?.name ?? '',
             careProfileColor: cpInfo?.color ?? '',
